@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube a MP4</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      max-width: 560px; margin: 4rem auto; padding: 0 1rem;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+    p.sub { margin-top: 0; opacity: .7; }
+    form { display: flex; gap: .5rem; margin: 1.5rem 0; }
+    input[type=url] {
+      flex: 1; padding: .6rem .8rem; font-size: 1rem;
+      border: 1px solid #888; border-radius: 6px;
+    }
+    button {
+      padding: .6rem 1.1rem; font-size: 1rem; border: 0; border-radius: 6px;
+      background: #2563eb; color: #fff; cursor: pointer;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    .bar { height: 10px; background: rgba(127,127,127,.25); border-radius: 5px; overflow: hidden; }
+    .bar > div { height: 100%; width: 0; background: #2563eb; transition: width .3s; }
+    #status { margin-top: 1rem; min-height: 1.5rem; }
+    .error { color: #dc2626; }
+    .ok { color: #16a34a; }
+    a.download {
+      display: inline-block; margin-top: .75rem; padding: .6rem 1.1rem;
+      background: #16a34a; color: #fff; border-radius: 6px; text-decoration: none;
+    }
+    .warn { background: #fef3c7; color: #78350f; padding: .6rem; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h1>YouTube a MP4</h1>
+  <p class="sub">Pega la URL de un vídeo y descárgalo como archivo MP4.</p>
+
+  {% if not ffmpeg_ok %}
+  <div class="warn">ffmpeg no se encuentra en el PATH. Instálalo antes de usar la app.</div>
+  {% endif %}
+
+  <form id="form">
+    <input type="url" id="url" placeholder="https://www.youtube.com/watch?v=..." required>
+    <button type="submit" id="btn">Convertir</button>
+  </form>
+
+  <div class="bar"><div id="bar"></div></div>
+  <div id="status"></div>
+
+  <script>
+    const form = document.getElementById("form");
+    const btn = document.getElementById("btn");
+    const bar = document.getElementById("bar");
+    const statusEl = document.getElementById("status");
+
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className = cls || "";
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      bar.style.width = "0%";
+      setStatus("Iniciando…");
+
+      try {
+        const res = await fetch("/api/download", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: document.getElementById("url").value }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Error desconocido");
+        poll(data.job_id);
+      } catch (err) {
+        setStatus(err.message, "error");
+        btn.disabled = false;
+      }
+    });
+
+    async function poll(jobId) {
+      try {
+        const res = await fetch(`/api/status/${jobId}`);
+        const job = await res.json();
+        if (!res.ok) throw new Error(job.error);
+
+        if (job.status === "downloading") {
+          bar.style.width = (job.progress || 0) + "%";
+          setStatus(`Descargando… ${Math.round(job.progress || 0)}%`);
+          return setTimeout(() => poll(jobId), 800);
+        }
+        if (job.status === "processing") {
+          bar.style.width = "100%";
+          setStatus("Procesando con ffmpeg…");
+          return setTimeout(() => poll(jobId), 800);
+        }
+        if (job.status === "done") {
+          bar.style.width = "100%";
+          setStatus("Listo: " + job.title, "ok");
+          const a = document.createElement("a");
+          a.href = `/files/${jobId}`;
+          a.className = "download";
+          a.textContent = "Descargar MP4";
+          statusEl.appendChild(document.createElement("br"));
+          statusEl.appendChild(a);
+          btn.disabled = false;
+          return;
+        }
+        throw new Error(job.error || "Fallo en la conversión");
+      } catch (err) {
+        setStatus(err.message, "error");
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
